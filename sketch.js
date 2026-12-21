@@ -13,7 +13,7 @@ function setup() {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
 
     const url = (await r.text()).trim().replace(/^https:/, "wss:");
-    const urls = [url, "ws://localhost:8080"];
+    const urls = ["wss://test-ixft.onrender.com",url, "ws://localhost:8080"];
 
     let attempt = 0;
 
