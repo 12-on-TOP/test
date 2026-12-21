@@ -6,20 +6,24 @@ let leaderboard = [];
 let size;
 
 function setup() {
-  createCanvas(400,400);
+  createCanvas(windowWidth, windowHeight);
 (async () => {
   try {
-    const r = await fetch("https://12-on-top.github.io/test/current_tunnel.txt");
-    if (!r.ok) {
-      throw new Error(`Failed to fetch ${r} with status ${r.status}`);
-    }
-    let testing = false;
-    const e = (await r.text()).trim().replace("https", "wss");
-  s = new WebSocket(testing===true?"ws://localhost:8080":e);
+    // const r = await fetch("https://12-on-top.github.io/test/current_tunnel.txt");
+    // if (!r.ok) {
+    //   throw new Error(`Failed to fetch ${r} with status ${r.status}`);
+    // }
+    // let testing = true;
+    // const e = (await r.text()).trim().replace("https", "wss");
+  s = new WebSocket("ws://localhost:8080");
 
 
   s.onopen = (e) => {
     console.log("Connected to server",e);
+    send(JSON.stringify({
+  type: "join",
+  size: Math.ceil(Math.max(width, height) / 50) + 2
+}));
   };
 
   s.onmessage = (event) => {
@@ -78,6 +82,12 @@ function draw() {
         textSize(20);
         text("X",25,25)
       }
+      if (i.object) {
+        textAlign(CENTER);
+        fill(0);
+        textSize(20);
+        text(i.object,25,25)
+      }
       pop();
     }
 
@@ -121,6 +131,8 @@ function draw() {
     text(`Score: ${ghost.score}`, 10, 10);
     text(`Kills: ${ghost.kills}`, 10, 30);
     text(`Territory: ${ghost.territoryCount}`, 10, 50);
+    if (ghost.ce) text(`Connect timer: ${((ghost.ce - Date.now())/1000).toFixed(1)}`, 10, 70);
+    text(`Spend: ${ghost.spend}`, 10, 90);
     pop()
     push();
     noStroke();
@@ -199,3 +211,10 @@ function keyPressed() {
   }
 }
 
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+  send(JSON.stringify({
+  type: "join",
+  size: Math.ceil(Math.max(width, height) / 50) + 2
+}));
+}
