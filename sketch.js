@@ -9,43 +9,73 @@ function setup() {
   createCanvas(windowWidth, windowHeight);
 (async () => {
   try {
-    // const r = await fetch("https://12-on-top.github.io/test/current_tunnel.txt");
-    // if (!r.ok) {
-    //   throw new Error(`Failed to fetch ${r} with status ${r.status}`);
-    // }
-    // let testing = true;
-    // const e = (await r.text()).trim().replace("https", "wss");
-  s = new WebSocket("ws://localhost:8080");
+    const r = await fetch("https://12-on-top.github.io/test/current_tunnel.txt");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
 
+    const url = (await r.text()).trim().replace(/^https:/, "wss:");
+    const urls = [url, "ws://localhost:8080"];
 
-  s.onopen = (e) => {
-    console.log("Connected to server",e);
-    send(JSON.stringify({
-  type: "join",
-  size: Math.ceil(Math.max(width, height) / 50) + 2
-}));
-  };
+    let attempt = 0;
 
-  s.onmessage = (event) => {
-    const json = JSON.parse(event.data);
-    if (json.type === "id") {
-      id = json.id;
-    } else if (json.type === "update") {
-      players = json.data[0];
-      grids = json.data[1];
-      leaderboard = json.data[2] ?? [];
-    } else if (json.type === "size") {
-      size = json.siz;
+    function connect() {
+      if (attempt >= urls.length) {
+        console.error("Both connection attempts failed.");
+        return;
+      }
+
+      const target = urls[attempt++];
+      let connected = false;
+
+      console.log("Connecting to:", target);
+
+      try {
+        s = new WebSocket(target);
+      } catch (err) {
+        console.error(err);
+        connect();
+        return;
+      }
+
+      s.onopen = (event) => {
+        connected = true;
+        console.log("Connected to server:", event);
+
+        send(JSON.stringify({
+          type: "join",
+          size: Math.ceil(Math.max(width, height) / 50) + 2
+        }));
+      };
+
+      s.onmessage = (event) => {
+        const json = JSON.parse(event.data);
+
+        if (json.type === "id") {
+          id = json.id;
+        } else if (json.type === "update") {
+          players = json.data[0];
+          grids = json.data[1];
+          leaderboard = json.data[2] ?? [];
+        } else if (json.type === "size") {
+          size = json.siz;
+        }
+      };
+
+      s.onerror = (event) => {
+        console.error("WebSocket error:", event);
+      };
+
+      s.onclose = (event) => {
+        console.log("Disconnected:", event.code);
+
+        if (!connected) connect();
+      };
     }
-  };
 
-  s.onclose = () => {
-    console.log("Disconnected");
-  };
-  } catch(e) {
-    console.error(e)
+    connect();
+  } catch (err) {
+    console.error(err);
   }
-})()
+})();
 }
 
 let ghost;
