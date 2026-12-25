@@ -37,12 +37,13 @@ class player {
     this.k = 0;
   }
 }
+
 function movePlayer(player, dx, dy) {
   const nx = player.x + dx;
   const ny = player.y + dy;
   if (nx < 0 || nx >= size || ny < 0 || ny >= size) return;
   const grid = grids[nx * size + ny];
-  if (grid.shield !== null && grid.c !== player.id) return;
+  if (grid.ebjuct.shield !== null && grid.c !== player.id || grid.object === 4) return;
   player.x = nx;
   player.y = ny;
   if (grid.object !== null) {
@@ -66,6 +67,7 @@ function handleObject(p,g) {
     case 3:
       p.connect = 1;
       p.ce = Date.now() + 30000;
+    // 4 i guess
   }
 }
 
@@ -128,7 +130,7 @@ if (bot) {
 
   for (const grid of grids) {
     if (grid.c === bot.id) {
-      grid.shield = null;
+      grid.ebjuct.shield = null;
       grid.c = null;
       grid.colour = null;
     }
@@ -193,12 +195,12 @@ if (data.type === "join") {
 if (e.player.spend <= 0) return;
 
 e.player.spend--;
-grid.shield = 1;
+grid.ebjuct.shield = 1;
 
     // Remove shield (no refund)
     } else if (m[0] === 255 && m[1] === 255) {
       if (grid.c !== e.player.id) return;
-      grid.shield = null;
+      grid.ebjuct.shield = null;
     }
   }
 e.player.lastMove = now;});
@@ -221,6 +223,7 @@ class grid {
     this.c = null;
     this.colour = null;
     this.shield = null;
+    this.ebjuct = {shield: null, kill: null};
     this.object = null;
     this.oe = null;
   }
@@ -438,7 +441,7 @@ function killPlayer(live=null,die) {
   if (!die || !players.some(p => p.id === die.id)) return;
   for (const grid of grids) {
     if (grid.c === die.id) {
-      grid.shield = null;
+      grid.ebjuct.shield = null;
       grid.c = null;
       grid.colour = null;
     }
@@ -627,7 +630,7 @@ for (const p of players) {
 const occupied = players.some(p => p.x === r.x && p.y === r.y);
 
 if (!occupied) {
-  r.object = random(4);
+  r.object = random(5);
   r.oe = now + 60000;
   console.log("object spawned at", r.x, r.y, "type", r.object);
 }
