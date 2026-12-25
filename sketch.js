@@ -13,7 +13,7 @@ function setup() {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
 
     const url = (await r.text()).trim().replace(/^https:/, "wss:");
-    const urls = ["wss://test-ixft.onrender.com",url, "ws://localhost:8080"];
+    const urls = ["ws://localhost:8080","wss://test-ixft.onrender.com",url,]; // make the server send the timer
 
     let attempt = 0;
 
@@ -106,7 +106,8 @@ function draw() {
       translate(i.x * 50, i.y * 50);
       fill(color(...(i.colour ?? [255, 255, 255])));
       rect(0,0, 50, 50);
-      if (i.shield) {
+      console.log(i)
+      if (i.ebjuct.shield) {
         textAlign(CENTER);
         fill(255);
         textSize(20);
