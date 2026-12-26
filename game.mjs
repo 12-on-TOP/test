@@ -1,387 +1,474 @@
-import { WebSocketServer,WebSocket } from 'ws';
+import {WebSocketServer,WebSocket} from 'ws';
 let size = 50;
 const wss = new WebSocketServer({ port: 8080 });
 let players = [];
-let objects = new Set();
 let grids = [];
-let biggerGrids = [];
+const moveInterval = 1000 / 60;
 let idx = 0;
 const floor = Math.floor;
 const random = (x) => floor(Math.random() * x);
+const min = Math.min;
+const max = Math.max;
+const abs = Math.abs;
+const ceil = Math.ceil;
 const time = 1000/60;
-function id() {
-  return idx++;
+const PLAYERS = 10;
+const id = () => idx++;
+class grid {
+    constructor(x,y) {
+        this.x = x;
+        this.y = y;
+        this.c = null;
+        this.colour = null;
+        this.shield = null;
+        this.ebjuct = {shield: null, kill: null};
+        this.object = null;
+        this.oe = null;
+    }
 }
+const a = (x,y) => x * size + y;
+for (let x = 0; x < size; x++) for (let y = 0; y < size; y++) grids.push(new grid(x, y));
+const g = (x,y) => grids[a(x,y)];
+const directions = [
+  [1, 0], [-1, 0],
+  [0, 1], [0, -1]
+];
 
 class player {
-  constructor(x,y,c,bot) {
-    this.x = x;
-    this.y = y;
-    this.c = c;
-    this.bot = bot;
-    this.connect = 0;
-    this.ce = null;
-    this.siz = 0;
-    this.id = id();
-    this.score = 0;
-    this.moveInterval = 1000 / 60;
-    this.lastMove = Date.now();
-    this.kills = 0;
-    this.reward = 0;
-    this.territory = new Set();
-    this.territoryAfter =  new Set();
-    this.territoryCount = 0;
-    this.shieldedTiles = 0; // for later when setting killing traps.
-    this.spend = 5;
-    this.kiosk = 0;
-    this.k = 0;
-  }
+    constructor(x,y,c,bot) {
+        this.x = x;
+        this.y = y;
+        this.c = c;
+        this.bot = bot;
+        this.connect = 0;
+        this.ce = null;
+        this.siz = 0;
+        this.id = id();
+        this.score = 0;
+        this.lastMove = Date.now();
+        this.kills = 0;
+        this.reward = 0;
+        this.territory = new Set();
+        this.territoryAfter = new Set();
+        this.territoryCount = 0;
+        this.shieldedTiles = 0;
+        this.spend = 5;
+        this.kiosk = 0;
+        this.k = 0;
+    }
 }
 
-function movePlayer(player, dx, dy) {
-  const nx = player.x + dx;
-  const ny = player.y + dy;
-  if (nx < 0 || nx >= size || ny < 0 || ny >= size) return;
-  const grid = grids[nx * size + ny];
-  if (grid.ebjuct.shield !== null && grid.c !== player.id || grid.object === 4) return;
-  player.x = nx;
-  player.y = ny;
-  if (grid.object !== null) {
-    handleObject(player, grid.object);
-    grid.object = null;
-    grid.oe = null;
-  }
+function movePlayer(p,dx,dy) {
+    const nx = p.x + dx;
+    const ny = p.y + dy;
+    if (nx < 0 || nx >= size || ny < 0 || ny >= size) return;
+    const grid = g(nx,ny);
+    if (
+        (grid.ebjuct.shield !== null && grid.c !== p.id) ||
+        grid.object === 4
+    ) return;
+    p.x = nx;
+    p.y = ny;
+    if (grid.object !== null) {
+        handleObject(p, grid.object);
+        grid.object = null;
+        grid.oe = null;
+    }
 }
 
 function handleObject(p,g) {
-  switch(g) {
-    case 0:
-      p.spend += random(3) + 1;
-      break;
+    switch(g) {
+        case 0:
+        p.spend += random(3) + 1;
+        break;
     case 1:
-      p.reward += random(10) + 1;
-      break;
+        p.reward += random(10) + 1;
+        break;
     case 2:
-      killPlayer(null,p);
-      break;
+        killPlayer(null,p);
+        break;
     case 3:
-      p.connect = 1;
-      p.ce = Date.now() + 30000;
-    // 4 i guess
+        p.connect = 1;
+        p.ce = Date.now() + 30000;
+        break;
+    case 4:
+        break;
   }
 }
 
-function findSafeSpawn() {
-  let best = [];
-  let bestDist = -1;
+function findSafeSpawn() {// for later: do reduction of pieces. first check everything. if full, land on occupied tile that is not player or object
+    let best = [];
+    let bestDistance = -1;
 
-  for (let x = 0; x < size; x++) {
-    for (let y = 0; y < size; y++) {
+    const occupied = new Set(
+        players.map(p => a(p.x, p.y))
+    );
 
-      let minDist = Infinity;
+    for (let x = 0; x < size; x++) {
+        for (let y = 0; y < size; y++) {
+            const candidate = g(x, y);
+            const key = a(x, y);
 
-      for (const grid of grids) {
-        if (grid.c === null) continue;
+            // Exclude unsafe spawn positions.
+            if (occupied.has(key)) continue;
+            if (candidate.object !== null) continue;
+            if (candidate.c !== null) continue;
+            if (Object.values(candidate.ebjuct).some(v => v !== null)) continue;
 
-        const dist =
-          Math.abs(x - grid.x) +
-          Math.abs(y - grid.y);
+            let minDistance = Infinity;
 
-        minDist = Math.min(minDist, dist);
-      }
+            // Distance from all owned tiles.
+            for (const tile of grids) {
+                if (tile.c === null) continue;
 
-      for (const p of players) {
-        const dist =
-          Math.abs(x - p.x) +
-          Math.abs(y - p.y);
+                const distance =
+                    abs(x - tile.x) +
+                    abs(y - tile.y);
 
-        minDist = Math.min(minDist, dist);
-      }
+                minDistance = min(minDistance, distance);
+            }
 
-      if (minDist > bestDist) {
-        bestDist = minDist;
-        best = [{ x, y }];
-      } else if (minDist === bestDist) {
-        best.push({ x, y });
-      }
+            // Distance from all players.
+            for (const p of players) {
+                const distance =
+                    abs(x - p.x) +
+                    abs(y - p.y);
+
+                minDistance = min(minDistance, distance);
+            }
+
+            if (minDistance > bestDistance) {
+                bestDistance = minDistance;
+                best = [{ x, y }];
+            } else if (minDistance === bestDistance) {
+                best.push({ x, y });
+            }
+        }
     }
-  }
 
-  return best[Math.floor(Math.random() * best.length)];
-}
+    if (best.length === 0) return null;
 
-function getMoveInterval(p) {
-  let base = time;
-
-  base *= (p.score <= 500)
-    ? Math.max(1, Math.floor(p.score / 100))
-    : 5;
-
-  return base;
+    return best[random(best.length)];
 }
 
 wss.on("connection", (e) => {
-const bot = players
-  .filter(p => p.bot)
-  .sort((a, b) => a.score - b.score)[0];
-
-if (bot) {
-  players = players.filter(p => p.id !== bot.id);
-
-  for (const grid of grids) {
-    if (grid.c === bot.id) {
-      grid.ebjuct.shield = null;
-      grid.c = null;
-      grid.colour = null;
+    const b = players
+        .filter(p => p.bot)
+        .sort((a,b) => a.score - b.score)[0]
+    if (b) {
+        players = players.filter(p => p.id !== b.id);
+        for (let i of grids) {
+            if (i.c === b.id) {
+                i.ebjuct.shield = null;
+                i.c = null;
+                i.colour = null;
+            }
+        }
+        b.territory.clear();
+        b.territoryAfter.clear();
     }
-  }
-
-  bot.territory.clear();
-  bot.territoryAfter.clear();
-}
-  let pos = findSafeSpawn();
-  const mplayer = new player(pos.x, pos.y, [Math.floor(Math.random()*255), Math.floor(Math.random()*255), Math.floor(Math.random()*255)], 0);
-  e.player = mplayer;
-  e.id = mplayer.id;
-  players.push(mplayer);
-  console.log("client connected");
-  e.send(JSON.stringify({type: "id", id: e.id}));
-  e.send(JSON.stringify({type: "size", siz: size}));
-e.on("message", (m) => {
-  const now = Date.now();
-  if (m.length > 3) {
-let data;
-
-try {
-  data = JSON.parse(m.toString());
-} catch {
-  return;
-}
-if (data.type === "join") {
-  if (Number.isFinite(data.size)) {
-    e.player.siz = Math.max(1, Math.min(size, Math.ceil(data.size)));
-  }
-}
-    return;
-  } 
-  if (!players.includes(e.player)) return;
-    if (now - e.player.lastMove < getMoveInterval(e.player)) {
-      return;
-    } 
-  if (m.length === 1) {
-    // Movement cooldown only
-
-
-    const b = m[0];
-    const map = [-1, 0, 1, null];
-
-    const dx = map[(b >> 2) & 3];
-    const dy = map[b & 3];
-
-    if (dx === null || dy === null) return;
-    if (Math.abs(dx) + Math.abs(dy) !== 1) return;
-
-    movePlayer(e.player, dx, dy);
-    
-
-  } else if (m.length === 2) {
-    const grid = grids[e.player.x * size + e.player.y];
-
-    // Place shield
-    if (m[0] === 0 && m[1] === 0) {
-      if (e.player.score <= 1) return;
-      if (grid.shield !== null) return;
-      if (grid.c !== e.player.id) return;
-if (e.player.spend <= 0) return;
-
-e.player.spend--;
-grid.ebjuct.shield = 1;
-
-    // Remove shield (no refund)
-    } else if (m[0] === 255 && m[1] === 255) {
-      if (grid.c !== e.player.id) return;
-      grid.ebjuct.shield = null;
-    }
-  }
-e.player.lastMove = now;});
-
-    e.on("close", () => {
-      console.log("client disconnected");
-      killPlayer(null,e.player)
-  });
+    let p = findSafeSpawn();
+    const m = new player(p.x,p.y,[random(255),random(255),random(255)], 0);
+    e.player = m;
+    e.id = m.id;
+    players.push(m);
+    console.log("client connected");
+    e.send(JSON.stringify({type: "id", id: e.id}));
+    e.send(JSON.stringify({type: "size", siz: size}));
+    e.on("message", (m) => {
+        const now = Date.now();
+        if (m.length > 3) {
+            let d;
+            try {
+                d = JSON.parse(m.toString());
+            } catch {
+                return;
+            }
+            if (d.type === "join") {
+                if (Number.isFinite(d.size)) {
+                    e.player.siz = max(1, min(size, ceil(d.size)));
+                }
+            }
+            return;
+        }
+        if (!players.includes(e.player)) return;
+        if (now - e.player.lastMove < moveInterval) return;
+        if (m.length === 1) {
+            const b = m[0];
+            const map = [-1, 0, 1, null];
+            const dx = map[(b >> 2) & 3];
+            const dy = map[b & 3];
+            if (dx === null || dy === null) return;
+            if (dx === 0 && dy === 0) return;
+            movePlayer(e.player, dx, dy);
+        } else if (m.length === 2) {
+            const tile = g(e.player.x,e.player.y);
+            if (m[0] === 0 && m[1] === 0) {
+                if (e.player.score <= 1) return;
+                if (tile.ebjuct.shield !== null) return;
+                if (tile.c !== e.player.id) return;
+                if (e.player.spend <= 0) return;
+                e.player.spend--;
+                tile.ebjuct.shield = 1;
+            } else if (m[0] === 255 && m[1] === 255) {
+                if (tile.c !== e.player.id) return;
+                tile.ebjuct.shield = null;
+            }
+        }
+        e.player.lastMove = now;
+    });
+    e.on("close",() => {
+        console.log("client disconnected");
+        killPlayer(null,e.player);
+    });
+    // leave malformed messages for now and let them be movements
+    // 10 seconds is intentional for no messages
 });
 
-for (let i = 0; i < 10; i++) {
-  let pos = findSafeSpawn();
-  players.push(new player(pos.x, pos.y, [Math.floor(Math.random()*255), Math.floor(Math.random()*255), Math.floor(Math.random()*255)], 1));
+for (let i = 0; i < PLAYERS; i++) {
+    let p = findSafeSpawn();
+    players.push(new player(p.x,p.y,[random(255),random(255),random(255)], true));
 }
 
-class grid {
-  constructor(x,y) {
-    this.x = x;
-    this.y = y;
-    this.c = null;
-    this.colour = null;
-    this.shield = null;
-    this.ebjuct = {shield: null, kill: null};
-    this.object = null;
-    this.oe = null;
-  }
-}
 
-  for (let i = 0; i < size; i++) {
-    for (let j = 0; j < size; j++) {
-      grids.push(new grid(i, j));
+function buildView(c) {
+    const g = new Set();
+    const p = [];
+    const s = ceil(min(size,max(1,c.siz || 10)) / 2);
+    const minX = max(0, c.x - s);
+    const maxX = min(size - 1, c.x + s);
+    const minY = max(0, c.y - s);
+    const maxY = min(size - 1, c.y + s);
+    for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+            g.add(grids[x * size + y]);
+        }
     }
-  }
+    for (const i of players) if (abs(i.x - c.x) <= s && abs(i.y - c.y) <= s) p.push(i);
+    const scores = players
+        .filter(s => s)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 10);
+    for (let i of c.territory) {
+        g.add(i);
+    }
+    return [p, [...g], scores];
+}
 
-function buildSnapshot(c) {
-  const g = new Set();
-  const p = [];
-  const s = Math.ceil(
-  Math.min(size, Math.max(1, c.siz || 10)) / 2
-);
-  const minX = Math.max(0, c.x - s);
-  const maxX = Math.min(size - 1, c.x + s);
-  const minY = Math.max(0, c.y - s);
-  const maxY = Math.min(size - 1, c.y + s);
-
-  for (let x = minX; x <= maxX; x++) {
+function fillHollows(c,x,y) {
+    if (c.length === 0) return c;
+    const f = new Set();
+    for (let i of c) {
+        f.add(a(i.x,i.y));
+    }
+    let minX = size;
+    let maxX = -1;
+    let minY = size;
+    let maxY = -1;
+    for (const tile of c) {
+        minX = min(minX, tile.x);
+        maxX = max(maxX, tile.x);
+        minY = min(minY, tile.y);
+        maxY = max(maxY, tile.y);
+    }
+    if (x < minX || x > maxX || y < minY || y > maxY) return c;
+    const inBounds = (x, y) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+    const outside = new Set();
+    const outsideQueue = [];
+    function addOutside(x, y) {
+        if (!inBounds(x, y)) return;
+        const key = x * size + y;
+        if (f.has(key) || outside.has(key)) return;
+        outside.add(key);
+        outsideQueue.push({ x, y });
+    }
+    for (let x = minX; x <= maxX; x++) {
+        addOutside(x, minY);
+        addOutside(x, maxY);
+    }
     for (let y = minY; y <= maxY; y++) {
-      g.add(grids[x * size + y]);
+        addOutside(minX, y);
+        addOutside(maxX, y);
     }
-  }
-
-  for (const i of players) {
-    if (
-      Math.abs(i.x - c.x) <= s &&
-      Math.abs(i.y - c.y) <= s
-    ) {
-      p.push(i);
+    while (outsideQueue.length > 0) {
+        const current = outsideQueue.shift();
+        for (const [dx, dy] of directions) {
+            addOutside(current.x + dx, current.y + dy);
+        }
     }
-
-  }
-  const scores = players
-    .filter(s => s) // skip dead/no-name
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 10);
-for (const grid of c.territory) {
-  g.add(grid);
+    const visited = new Set();
+    const hollows = [];
+    for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+            const key = a(x,y);
+            if (f.has(key)) continue;
+            if (outside.has(key)) continue;
+            if (visited.has(key)) continue;
+            const hollow = [];
+            const queue = [{x,y}];
+            visited.add(key);
+            while (queue.length > 0) {
+                const current = queue.shift();
+                hollow.push(current);
+                for (const [dx, dy] of directions) {
+                    const nx = current.x + dx;
+                    const ny = current.y + dy;
+                    if (!inBounds(nx, ny)) continue;
+                    const nextKey = nx * size + ny;
+                    if (f.has(nextKey)) continue;
+                    if (outside.has(nextKey)) continue;
+                    if (visited.has(nextKey)) continue;
+                    visited.add(nextKey);
+                    queue.push({ x: nx, y: ny });
+                }
+            }
+            hollows.push(hollow);
+        }
+    }
+    let selectedHollow = null;
+    for (const i of hollows) {
+        if (
+            i.some(tile =>
+            tile.x === x && tile.y === y
+            )
+        ) {
+            selectedHollow = i;
+            break;
+        }
+    }
+    if (!selectedHollow && f.has(a(x,y))) {
+        for (const [dx, dy] of directions) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (!inBounds(nx, ny)) continue;
+            const key = a(nx,ny);
+            for (const i of hollows) {
+                if (
+                    i.some(
+                        tile =>
+                        tile.x * size + tile.y === key
+                    )
+                ) {
+                    selectedHollow = i;
+                    break;
+                }
+            }
+            if (selectedHollow) break;
+        }
+    }
+    if (!selectedHollow) return c;
+    const result = [...c];
+    for (const i of selectedHollow) {
+        result.push({
+            x: i.x,
+            y: i.y
+        });
+    }
+    return result;
 }
 
-  return [p, [...g], scores];
+function getSection(q, start) {
+    const visited = new Set();
+    const section = [];
+    const stack = [start];
+    visited.add(start);
+    while (stack.length) {
+        const current = stack.pop();
+        section.push(current);
+        for (const [dx, dy] of directions) {
+            const nx = current.x + dx;
+            const ny = current.y + dy;
+            if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
+            const next = grids[a(nx,ny)];
+            if (next.c !== q.id || visited.has(next)) continue;
+            visited.add(next);
+            stack.push(next);
+        }
+    }
+    return section;
 }
 
-function fillHollows(coords, clickX, clickY) {
-  if (coords.length === 0) return coords;
-
-  const filled = new Set(coords.map(c => `${c.x},${c.y}`));
-
-  const xs = coords.map(c => c.x);
-  const ys = coords.map(c => c.y);
-
-  const minX = Math.min(...xs) - 1;
-  const maxX = Math.max(...xs) + 1;
-  const minY = Math.min(...ys) - 1;
-  const maxY = Math.max(...ys) + 1;
-
-  const visited = new Set();
-  const dirs = [
-    [1, 0], [-1, 0],
-    [0, 1], [0, -1]
-  ];
-
-  // Flood fill outside
-  const queue = [[minX, minY]];
-  visited.add(`${minX},${minY}`);
-
-  for (let head = 0; head < queue.length; head++) {
-    const [x, y] = queue[head];
-
-    for (const [dx, dy] of dirs) {
-      const nx = x + dx;
-      const ny = y + dy;
-      const key = `${nx},${ny}`;
-
-      if (
-        nx < minX || nx > maxX ||
-        ny < minY || ny > maxY ||
-        filled.has(key) ||
-        visited.has(key)
-      ) continue;
-
-      visited.add(key);
-      queue.push([nx, ny]);
+function removeGrids(q, oldSection, lostTile) {
+    const allowed = new Set(oldSection);
+    allowed.delete(lostTile);
+    const visited = new Set();
+    const sections = [];
+    for (const i of allowed) {
+        if (i.c !== q.id || visited.has(i)) continue;
+        const section = [];
+        const stack = [i];
+        visited.add(i);
+        while (stack.length) {
+            const current = stack.pop();
+            section.push(current);
+            for (const [dx, dy] of directions) {
+                const nx = current.x + dx;
+                const ny = current.y + dy;
+                if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
+                const next = grids[a(nx,ny)];
+                if (
+                    next.c !== q.id ||
+                    !allowed.has(next) ||
+                    visited.has(next)
+                ) continue;
+                visited.add(next);
+                stack.push(next);
+            }
+        }
+        sections.push(section);
     }
-  }
-
-  // Find which hollow region was clicked
-  let start = null;
-  const clickKey = `${clickX},${clickY}`;
-
-  if (!filled.has(clickKey) && !visited.has(clickKey)) {
-    start = [clickX, clickY];
-  } else if (filled.has(clickKey)) {
-    // If border clicked, find an adjacent hollow
-    for (const [dx, dy] of dirs) {
-      const nx = clickX + dx;
-      const ny = clickY + dy;
-      const key = `${nx},${ny}`;
-
-      if (!filled.has(key) && !visited.has(key)) {
-        start = [nx, ny];
-        break;
-      }
+    if (sections.length < 2) return;
+    function distance(section) {
+        let min = Infinity;
+        for (const i of section) {
+            const dist = Math.max(
+                Math.abs(i.x - q.x),
+                Math.abs(i.y - q.y)
+            );
+            min = Math.min(min, dist);
+        }
+        return min;
     }
-  }
-
-  if (!start) return coords;
-
-  // Flood fill ONLY the selected hollow
-  const region = [start];
-  const regionVisited = new Set([`${start[0]},${start[1]}`]);
-
-  for (let head = 0; head < region.length; head++) {
-    const [x, y] = region[head];
-
-    for (const [dx, dy] of dirs) {
-      const nx = x + dx;
-      const ny = y + dy;
-      const key = `${nx},${ny}`;
-
-      if (
-        nx < minX || nx > maxX ||
-        ny < minY || ny > maxY ||
-        filled.has(key) ||
-        visited.has(key) ||
-        regionVisited.has(key)
-      ) continue;
-
-      regionVisited.add(key);
-      region.push([nx, ny]);
+    sections.sort((a, b) => distance(a) - distance(b));
+    for (const i of sections.slice(1)) {
+        for (const j of i) {
+            j.c = null;
+            j.colour = null;
+            j.ebjuct.shield = null;
+            q.territory.delete(j);
+            q.territoryAfter.delete(j);
+        }
     }
-  }
-
-  // Add only selected region
-  for (const [x, y] of region) {
-    coords.push({ x, y });
-  }
-
-  return coords;
 }
-
 
 function updateGridColours() {
-  for (const p of players) {
-    const current = grids[p.x * size + p.y];
+  for (const p of [...players]) {
+    if (!players.includes(p)) continue;
 
-    // Claim the player's current position
+    const current = grids[a(p.x, p.y)];
+    if (!current) continue;
+
+    // Claim the player's current position.
     if (current.c !== p.id) {
-      const previousOwner = players.find(owner => owner.id === current.c);
+      const previousOwner = players.find(
+        owner => owner.id === current.c
+      );
 
       if (previousOwner) {
+        let oldSection = null;
+
+        // Find the original section before losing the tile.
+        if (previousOwner.connect) {
+          oldSection = getSection(previousOwner, current);
+        }
+
         previousOwner.territory.delete(current);
         previousOwner.territoryAfter.delete(current);
+
+        // Check whether losing this tile split the section.
+        if (oldSection) {
+          removeGrids(previousOwner, oldSection, current);
+        }
       }
 
       current.c = p.id;
@@ -394,22 +481,24 @@ function updateGridColours() {
 
     current.colour = p.c;
 
-    // Keep only tiles still owned by this player
+    // Keep only tiles still owned by this player.
     for (const tile of p.territoryAfter) {
-      if (!p.territory.has(tile)) {
+      if (!p.territory.has(tile) || tile.c !== p.id) {
         p.territoryAfter.delete(tile);
       }
     }
 
-    // Automatically capture enclosed territory
+    // Automatically capture enclosed territory.
+    // territoryAfter triggers capture; territory defines the boundary.
     if (p.connect && p.territoryAfter.size > 0) {
-      const coords = [...p.territoryAfter];
+      const coords = [...p.territory];
 
       const result = fillHollows(coords, p.x, p.y);
 
       for (const g of result) {
-        const tile = grids[g.x * size + g.y];
+        const tile = grids[a(g.x, g.y)];
 
+        if (!tile) continue;
         if (tile.c === p.id) continue;
 
         const previousOwner = players.find(
@@ -417,16 +506,33 @@ function updateGridColours() {
         );
 
         if (previousOwner) {
+          let oldSection = null;
+
+          // Find the original section before taking this tile.
+          if (previousOwner.connect) {
+            oldSection = getSection(previousOwner, tile);
+          }
+
           previousOwner.territory.delete(tile);
           previousOwner.territoryAfter.delete(tile);
+
+          // Apply the cutting mechanic.
+          if (oldSection) {
+            removeGrids(previousOwner, oldSection, tile);
+          }
         }
 
+        // Transfer ownership.
         tile.c = p.id;
         tile.colour = p.c;
 
         p.territory.add(tile);
         p.territoryAfter.add(tile);
-        for (const i of players) {if (i == p) continue;
+
+        // Kill players standing on captured tiles.
+        for (const i of [...players]) {
+          if (i === p) continue;
+
           if (i.x === g.x && i.y === g.y) {
             killPlayer(p, i);
           }
@@ -435,7 +541,6 @@ function updateGridColours() {
     }
   }
 }
-
 
 function killPlayer(live=null,die) {
   if (!die || !players.some(p => p.id === die.id)) return;
@@ -461,6 +566,9 @@ if (die.bot) {
   die.connect = 0;
 die.ce = null;
 die.territoryAfter = new Set();
+die.kiosk = 0;
+die.k = 0;
+die.siz = 0;
 die.reward = 0;
 die.kills = 0;
 die.spend = 0;
@@ -535,111 +643,150 @@ function checkCollisions() {
     killPlayer(winner, loser);
   }
 }
-
+// Main game loop: 60 ticks per second.
 setInterval(() => {
-  const now = Date.now();
+    const now = Date.now();
 
-  // 1. Update tile ownership.
-  updateGridColours();
+    for (const p of [...players]) {
+        if (!players.includes(p)) continue;
 
-  // 2. Update territory counts and scores BEFORE collisions.
-  for (const i of [...players]) {
+        // Expire connect mode.
+        if (p.connect === 1 && now >= p.ce) {
+            p.connect = 0;
+            p.ce = null;
+            p.territoryAfter.clear();
+        }
 
-    // Redeem kiosk
-    if (i.score <= 100) {
-      i.kiosk = 0;
-      i.k = 0;
+        // Redeem kiosk.
+        if (p.score <= 100) {
+            p.kiosk = 0;
+            p.k = 0;
+        }
+
+        // Accumulate kiosk while active.
+        if (p.k && p.score > 100) {
+            p.kiosk += p.score / 10000;
+        }
+
+        // Update territory count.
+        p.territoryCount = p.territory.size;
+
+        // Calculate score.
+        p.score = Math.ceil(
+            p.reward +
+            p.territoryCount -
+            p.kiosk
+        );
+
+        // Kill inactive players.
+        if (now - p.lastMove > 60000) {
+            killPlayer(null, p);
+        }
     }
 
-    // Accumulate kiosk only while marked as kiosking
-    if (i.k && i.score > 100) {
-      i.kiosk += i.score / 10000;
-    }
+    // Resolve collisions.
+    checkCollisions();
 
-    i.territoryCount = i.territory.size;
-
-    i.score = Math.ceil(
-      i.reward +
-      i.territoryCount -
-      i.kiosk
-    );
-
-    // Kill inactive players.
-    if (now - i.lastMove > 60000) {
-      killPlayer(null, i);
-    }
-  }
-
-  // 3. Resolve collisions using the updated scores.
-  checkCollisions();
+    // Update territory and capture enclosed areas.
+    updateGridColours();
 
 }, 1000 / 60);
 
+
+// Send game updates: 20 times per second.
 setInterval(() => {
-    wss.clients.forEach((client) => {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(JSON.stringify({type: "update", data: buildSnapshot(client.player)}));
+    for (const client of wss.clients) {
+        if (
+            client.readyState === WebSocket.OPEN &&
+            client.player &&
+            players.includes(client.player)
+        ) {
+            client.send(JSON.stringify({
+                type: "update",
+                data: buildView(client.player)
+            }));
+        }
     }
-  });
-},1000/20);
+}, 1000 / 20);
 
+
+// Bot movement: 10 times per second.
 setInterval(() => {
-  for (let i of players) {
-    if (i.bot) {
-      let dir = Math.floor(Math.random()*4);
-      if (dir === 0) {
-        movePlayer(i, -1, 0);
-      } else if (dir === 1) {
-        movePlayer(i, 1, 0);
-      } else if (dir === 2) {
-        movePlayer(i, 0, -1);
-      } else if (dir === 3) {
-        movePlayer(i, 0, 1);
-      }
-      i.lastMove = Date.now();
+    for (const p of [...players]) {
+        if (!p.bot || !players.includes(p)) continue;
+
+        const dir = random(4);
+
+        if (dir === 0) {
+            movePlayer(p, -1, 0);
+        } else if (dir === 1) {
+            movePlayer(p, 1, 0);
+        } else if (dir === 2) {
+            movePlayer(p, 0, -1);
+        } else {
+            movePlayer(p, 0, 1);
+        }
+
+        p.lastMove = Date.now();
     }
-  }
-}, 1000/10);
+}, 1000 / 10);
 
+
+// Statistics and object spawning: every 5 seconds.
 setInterval(() => {
-  const scores = players.map(p => p.score);
-const now = Date.now();
-  console.log(
-    "players:",
-    players.length,
-    "max:",
-    Math.max(...scores),
-    "min:",
-    Math.min(...scores)
-  );
-  console.log(
-  process.memoryUsage().heapUsed / 1024 / 1024,"MiB"
-);
-let r = grids[random(grids.length)];
+    const now = Date.now();
 
-// Update connect timers
-for (const p of players) {
-  if (p.connect === 1 && now >= p.ce) {
-    p.connect = 0;
-    p.ce = null;
-    p.territoryAfter.clear();
-  }
-}
+    // Display statistics.
+    const scores = players.map(p => p.score);
 
-// Spawn only if NO player occupies the tile
-const occupied = players.some(p => p.x === r.x && p.y === r.y);
+    console.log(
+        "players:",
+        players.length,
+        "max:",
+        scores.length ? Math.max(...scores) : 0,
+        "min:",
+        scores.length ? Math.min(...scores) : 0
+    );
 
-if (!occupied) {
-  r.object = random(5);
-  r.oe = now + 60000;
-  console.log("object spawned at", r.x, r.y, "type", r.object);
-}
+    console.log(
+        process.memoryUsage().heapUsed / 1000 / 1000,
+        "MB"
+    );
 
-for (const grid of grids) {
-  if (grid.object !== null && now >= grid.oe) {
-    grid.object = null;
-    grid.oe = null;
-  }
-}
-// let the timers last up to 5 seconds more for now
+    // Find available object spawn positions.
+    const positions = new Set(
+        players.map(p => a(p.x, p.y))
+    );
+
+    const available = grids.filter(tile =>
+        tile.c === null &&
+        tile.object === null &&
+        !positions.has(a(tile.x, tile.y)) &&
+        Object.values(tile.ebjuct).every(value => value === null)
+    );
+
+    // Spawn a random object if a suitable position exists.
+    if (available.length > 0) {
+        const tile = available[random(available.length)];
+
+        tile.object = random(5);
+        tile.oe = now + 60000;
+
+        console.log(
+            "object spawned at",
+            tile.x,
+            tile.y,
+            "type",
+            tile.object
+        );
+    }
+
+    // Remove expired objects.
+    for (const tile of grids) {
+        if (tile.object !== null && now >= tile.oe) {
+            tile.object = null;
+            tile.oe = null;
+        }
+    }
+
 }, 5000);
