@@ -106,7 +106,6 @@ function draw() {
       translate(i.x * 50, i.y * 50);
       fill(color(...(i.colour ?? [255, 255, 255])));
       rect(0,0, 50, 50);
-      console.log(i)
       if (i.ebjuct.shield) {
         textAlign(CENTER);
         fill(255);
